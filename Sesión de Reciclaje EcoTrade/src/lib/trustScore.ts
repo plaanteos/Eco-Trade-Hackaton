@@ -74,7 +74,7 @@ async function getUserHistoryStats(
     .neq("id", excludeSessionId);
 
   if (completedError) {
-    console.warn("[trustScore] Error al contar sesiones completadas previas:", completedError.message);
+    throw new Error(`[trustScore] Error al contar sesiones completadas previas: ${completedError.message}`);
   }
 
   const { count: cancelledCount, error: cancelledError } = await supabase
@@ -85,7 +85,7 @@ async function getUserHistoryStats(
     .neq("id", excludeSessionId);
 
   if (cancelledError) {
-    console.warn("[trustScore] Error al contar sesiones canceladas previas:", cancelledError.message);
+    throw new Error(`[trustScore] Error al contar sesiones canceladas previas: ${cancelledError.message}`);
   }
 
   return {
@@ -110,7 +110,7 @@ async function persistTrustScore(
   });
 
   if (error) {
-    console.warn("[trustScore] upsert_trust_score RPC warning:", error.message);
+    throw new Error(`[trustScore] Error al guardar el puntaje: ${error.message}`);
   }
 }
 

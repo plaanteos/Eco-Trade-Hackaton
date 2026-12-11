@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { computeTrustScore, parseLimitKg } from '@/lib/trustScoreEngine';
+import { computeTrustScore, parseLimitKg, qualifiesForAutomaticApproval } from '@/lib/trustScoreEngine';
 
 describe('trustScoreEngine', () => {
   it('marca revisión cuando el total declarado no coincide con el detalle de materiales', () => {
@@ -77,5 +77,21 @@ describe('trustScoreEngine', () => {
     expect(parseLimitKg('Máximo 50 kg por visita.')).toBe(50);
     expect(parseLimitKg('Hasta 12,5 kg por entrega')).toBe(12.5);
     expect(parseLimitKg('Sin límite declarado')).toBeNull();
+  });
+
+  it('solo permite aprobación automática desde 90 y sin revisión ni fallas críticas', () => {
+    const score = {
+      score: 90,
+      level: 'Alta' as const,
+      requiresReview: false,
+      signals: [{ id: 'materials-compatible', label: '', passed: true }],
+    };
+    expect(qualifiesForAutomaticApproval(score)).toBe(true);
+    expect(qualifiesForAutomaticApproval({ ...score, score: 89 })).toBe(false);
+    expect(qualifiesForAutomaticApproval({ ...score, requiresReview: true })).toBe(false);
+    expect(qualifiesForAutomaticApproval({
+      ...score,
+      signals: [{ id: 'materials-compatible', label: '', passed: false }],
+    })).toBe(false);
   });
 });

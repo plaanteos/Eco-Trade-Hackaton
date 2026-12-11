@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router';
-import { getReviewDetail, aprobarSesion, solicitarEvidencia, rechazarSesion, ReviewDetailData } from '@/lib/operator';
+import { getReviewDetail, aprobarSesion, confirmarRecepcionAutomatica, solicitarEvidencia, rechazarSesion, ReviewDetailData } from '@/lib/operator';
 import { EditorialButton } from '../components/editorial/EditorialButton';
 import { TrustScore } from '../components/editorial/TrustScore';
 import { Callout } from '../components/editorial/Callout';
@@ -29,7 +29,7 @@ const OperatorReviewDetail: React.FC = () => {
   const [verifiedMaterials, setVerifiedMaterials] = useState<Record<string, number>>({});
   const [operatorNote, setOperatorNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [action, setAction] = useState<'approve' | 'request-evidence' | 'reject' | null>(null);
+  const [action, setAction] = useState<'auto' | 'approve' | 'request-evidence' | 'reject' | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -87,19 +87,27 @@ const OperatorReviewDetail: React.FC = () => {
   const totalVerifiedKg = Object.values(verifiedMaterials).reduce((sum, kg) => sum + kg, 0);
   const verifiedEcoCoins = Math.floor(totalVerifiedKg / 10);
 
-  const handleSubmit = async (selectedAction: 'approve' | 'request-evidence' | 'reject') => {
+  const handleSubmit = async (selectedAction: 'auto' | 'approve' | 'request-evidence' | 'reject') => {
     if (!id) return;
     setAction(selectedAction);
     setIsSubmitting(true);
 
     try {
-      if (selectedAction === 'approve') {
+      if (selectedAction === 'approve' || selectedAction === 'auto') {
         const payload = Object.entries(verifiedMaterials).map(([materialId, verifiedKg]) => ({
           materialId,
           verifiedKg,
           verified: true
         }));
-        await aprobarSesion(id, payload, operatorNote);
+        if (selectedAction === 'auto') {
+          const approved = await confirmarRecepcionAutomatica(id, payload, operatorNote);
+          if (!approved) {
+            alert('El TrustScore actualizado no cumple el mínimo de 90 % o requiere revisión. La sesión queda pendiente para revisión manual.');
+            return;
+          }
+        } else {
+          await aprobarSesion(id, payload, operatorNote);
+        }
       } else if (selectedAction === 'request-evidence') {
         if (!operatorNote.trim()) {
           alert("Debe escribir una nota solicitando evidencia adicional.");
@@ -314,8 +322,21 @@ const OperatorReviewDetail: React.FC = () => {
             </div>
 
             <div className="space-y-3">
+              <p className="text-sm text-[#4A4A4A]">
+                Confirma la recepción presencial y los pesos. Con TrustScore de al menos 90 % y sin señales críticas fallidas, se aprobará y emitirá automáticamente.
+              </p>
               <EditorialButton
                 variant="primary"
+                size="lg"
+                onClick={() => handleSubmit('auto')}
+                disabled={isSubmitting}
+                className="w-full flex items-center justify-center gap-2"
+              >
+                {isSubmitting && action === 'auto' ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+                Confirmar recepción y evaluar
+              </EditorialButton>
+              <EditorialButton
+                variant="outline"
                 size="lg"
                 onClick={() => handleSubmit('approve')}
                 disabled={isSubmitting}

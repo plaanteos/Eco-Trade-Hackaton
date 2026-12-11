@@ -134,6 +134,11 @@ export function computeTrustScore(ctx: EvaluationContext): TrustScore {
   return computeResult(evaluateSignals(ctx));
 }
 
+export function qualifiesForAutomaticApproval(score: TrustScore): boolean {
+  return score.score >= 90 && !score.requiresReview &&
+    !score.signals.some((signal) => CRITICAL_SIGNAL_IDS.has(signal.id) && !signal.passed);
+}
+
 export function hasRaeeMaterial(materials: Array<{ material_type: string }>): boolean {
   return materials.some(
     (material) => material.material_type === ('Electrónicos (RAEE)' satisfies MaterialType)

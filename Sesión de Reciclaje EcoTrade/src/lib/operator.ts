@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase/client';
 import { finalizarSesion } from '@/lib/sessions';
 import { calculateAndSaveTrustScore } from '@/lib/trustScore';
+import { qualifiesForAutomaticApproval } from '@/lib/trustScoreEngine';
 import type { RecyclingSession, SessionStatus, TrustLevel } from '@/app/types';
 
 // ─── Tipos ────────────────────────────────────────────────────────
@@ -273,16 +274,19 @@ export async function aprobarSesion(
 ): Promise<void> {
   // a) Update cada session_material
   for (const vm of verifiedMaterials) {
-    const { error: mError } = await supabase
+    const { data: updatedMaterial, error: mError } = await supabase
       .from('session_materials')
       .update({
         verified_kg: vm.verifiedKg,
         verified: vm.verified
       })
-      .eq('id', vm.materialId);
+      .eq('id', vm.materialId)
+      .eq('session_id', sessionId)
+      .select('id')
+      .maybeSingle();
       
-    if (mError) {
-      console.warn(`[aprobarSesion] Error actualizando material ${vm.materialId}: ${mError.message}`);
+    if (mError || !updatedMaterial) {
+      throw new Error(`[aprobarSesion] No se pudo actualizar el material ${vm.materialId}: ${mError?.message ?? 'material no encontrado'}`);
     }
   }
 
@@ -291,7 +295,8 @@ export async function aprobarSesion(
 
   // Conseguir UID del auth actuando como operador
   const { data: { user } } = await supabase.auth.getUser();
-  const operatorId = user?.id || 'Operador_Desconocido';
+  if (!user) throw new Error('Debes iniciar sesión como operador para aprobar la entrega.');
+  const operatorId = user.id;
 
   // c) Guarda operatorNote si existe en la sesión
   if (operatorNote) {
@@ -306,6 +311,62 @@ export async function aprobarSesion(
 
   // d) Llama a finalizarSesion
   await finalizarSesion(sessionId, verifiedTotalKg, operatorId);
+}
+
+export async function confirmarRecepcionAutomatica(
+  sessionId: string,
+  verifiedMaterials: VerifiedMaterial[],
+  operatorNote?: string
+): Promise<boolean> {
+  if (
+    verifiedMaterials.length === 0 ||
+    verifiedMaterials.some((material) => !material.verified || !Number.isFinite(material.verifiedKg) || material.verifiedKg < 0) ||
+    verifiedMaterials.reduce((total, material) => total + material.verifiedKg, 0) <= 0
+  ) {
+    throw new Error('Verifica todos los materiales e ingresa un peso total mayor a cero.');
+  }
+
+  const { data: current, error } = await supabase
+    .from('recycling_sessions')
+    .select('status, session_materials(id)')
+    .eq('id', sessionId)
+    .single();
+  if (error || !current) {
+    throw new Error(`No se pudo comprobar la entrega: ${error?.message ?? 'sesión no encontrada'}`);
+  }
+  if (!['Programada', 'En curso', 'Pendiente de verificación'].includes(current.status)) {
+    throw new Error('La sesión ya no está disponible para verificar.');
+  }
+  const materialIds = new Set(verifiedMaterials.map((material) => material.materialId));
+  if (
+    materialIds.size !== verifiedMaterials.length ||
+    current.session_materials.length !== materialIds.size ||
+    current.session_materials.some((material: { id: string }) => !materialIds.has(material.id))
+  ) {
+    throw new Error('Los materiales de la sesión cambiaron. Recarga la página y verifica nuevamente.');
+  }
+
+  const score = await calculateAndSaveTrustScore(sessionId);
+  if (!qualifiesForAutomaticApproval(score)) return false;
+
+  if (current.status === 'Programada') {
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) throw new Error('Debes iniciar sesión como operador para verificar la entrega.');
+    const { data: started, error: startError } = await supabase
+      .from('recycling_sessions')
+      .update({ status: 'En curso', operator_id: user.id })
+      .eq('id', sessionId)
+      .eq('status', 'Programada')
+      .select('id')
+      .maybeSingle();
+    if (startError || !started) {
+      throw new Error(`No se pudo iniciar la entrega: ${startError?.message ?? 'el estado de la sesión cambió'}`);
+    }
+    await insertTimeline(sessionId, 'En curso', 'Operador', 'Recepción presencial confirmada.');
+  }
+
+  await aprobarSesion(sessionId, verifiedMaterials, operatorNote);
+  return true;
 }
 
 // ────────────────────────────────────────────────────────────
